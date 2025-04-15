@@ -8,6 +8,8 @@
 팀 단위 협업 환경에서 안정적이고 반복 가능한 **코드 통합(CI, Continuous Integration)** 체계를 구축합니다.  
 이를 위해 Git, GitHub를 도입하고, CI 도구로 Jenkins를 선택하여 **자동화된 빌드, 테스트, 산출물 관리 파이프라인**을 구성합니다.
 
+프로젝트는 **프론트엔드(Next.js), 백엔드(Spring Boot), AI 서버(FastAPI)** 세 개의 독립적인 레포지토리로 분리하여 관리하고, 각 레포지토리마다 별도의 CI 파이프라인을 구성합니다.
+
 ---
 
 ## ✅ 2. 도입 배경
@@ -19,7 +21,7 @@
 | **버전 관리** | 개발 변경 사항을 이력으로 남기고, 커밋 단위로 추적 가능 |
 | **협업 병합 관리** | 병합 전 Pull Request 기반 코드 리뷰 및 테스트 가능 |
 | **롤백 기반 확보** | 오류 발생 시 안정된 커밋 기준으로 되돌릴 수 있음 |
-| **CI 도구 연동** | CI 툴과의 연동으로 빌드 트리거 및 상태 확인 가능 |
+| **CI 도구 연동** | Jenkins와의 연동으로 빌드 트리거 및 상태 확인 가능 |
 
 ### 🔹 CI 도입 이유
 
@@ -29,6 +31,15 @@
 | 테스트 누락, 실수 잦음 | 커밋 시 자동 검증 |
 | 배포 기록 없음 | 빌드 로그, 실패 시 알림 |
 | 빌드 환경 불일치 | 동일한 빌드 환경 확보 |
+
+### 🔹 레포지토리 분리 이유
+
+| 분리 전 | 분리 후 |
+|---------|---------|
+| 모노레포로 인한 무거운 체크아웃 | 각 파트별 독립적인 체크아웃과 빌드 |
+| 모든 컴포넌트가 동시에 빌드됨 | 변경된 컴포넌트만 빌드 가능 |
+| 하나의 CI 파이프라인 유지 | 각 컴포넌트에 최적화된 CI 파이프라인 |
+| 전체 테스트 수행으로 CI 시간 길어짐 | 필요한 테스트만 수행하여 CI 시간 단축 |
 
 ---
 
@@ -51,224 +62,238 @@
 
 ## ✅ 4. CI 파이프라인 설계
 
+### 📌 브랜치 전략
+
+본 프로젝트에서는 단순하면서도 효과적인 브랜치 전략을 적용합니다:
+
+| 브랜치 | 설명 | CI 동작 |
+|--------|------|---------|
+| `dev` | 개발 환경 브랜치, 기능 개발이 완료된 코드 통합 | 기본 빌드, 모든 테스트 실행, 개발 환경 설정 사용 |
+| `main` | 프로덕션 환경 브랜치, 배포 가능한 안정적인 코드 | 모든 빌드 및 테스트, 추가 보안 검사, 프로덕션 환경 설정 사용 |
+
 ### 📌 트리거 전략
 
 | 이벤트 | 동작 |
 |--------|------|
-| `main` 브랜치 푸시 | 자동 빌드 + 테스트 수행 |
-| Pull Request 생성 시 | 병합 전 자동 테스트 |
+| `dev` 브랜치 푸시 | 개발용 빌드 + 테스트 수행 |
+| `main` 브랜치 푸시 | 프로덕션용 빌드 + 테스트 + 보안 검사 수행 |
+| Pull Request 생성 시 | 병합 대상 브랜치 환경으로 테스트 |
 | 주간 빌드 | 매주 일요일 새벽 자동 빌드 및 테스트 검증 |
 
----
+### 📦 레포지토리별 파이프라인 단계
 
-### 📦 파이프라인 단계
+#### 프론트엔드 (Next.js)
 
 | 단계 | 작업 내용 | 도구 |
 |------|-----------|------|
 | Checkout | GitHub에서 코드 가져오기 | Git |
-| Build | 프론트 (`npm build`), 백엔드 (`./gradlew build`) | Node, Gradle |
-| Lint | ESLint (JS), SpotBugs (Java) | ESLint, SpotBugs |
-| Unit Test | `Jest`, `JUnit` 기반 테스트 실행 | Jest, JUnit |
-| Coverage | 커버리지 리포트 생성 | nyc, jacoco |
-| Artifact 저장 | 빌드 산출물 zip, S3 전송 | zip, AWS CLI |
+| Dependency Install | 의존성 설치 | npm/yarn |
+| Lint | ESLint, Prettier | ESLint |
+| Unit Test | Jest, React Testing Library | Jest |
+| Build | 환경별 빌드 | Next.js |
+| Artifact 저장 | 빌드 산출물 S3 전송 | AWS CLI |
+| 알림 | Discord Webhook | Discord API |
+
+#### 백엔드 (Spring Boot)
+
+| 단계 | 작업 내용 | 도구 |
+|------|-----------|------|
+| Checkout | GitHub에서 코드 가져오기 | Git |
+| 정적 분석 | SpotBugs, CheckStyle | Gradle 플러그인 |
+| Unit Test | JUnit | JUnit |
+| Integration Test | 통합 테스트 | JUnit |
+| Build | Gradle 빌드 | Gradle |
+| 보안 검사 | OWASP Dependency Check | OWASP |
+| Artifact 저장 | JAR 파일 S3 전송 | AWS CLI |
+| 알림 | Discord Webhook | Discord API |
+
+#### AI 서버 (FastAPI)
+
+| 단계 | 작업 내용 | 도구 |
+|------|-----------|------|
+| Checkout | GitHub에서 코드 가져오기 | Git |
+| 의존성 설치 | Python 패키지 설치 | pip |
+| Lint | Flake8, Black | Flake8 |
+| Unit Test | pytest | pytest |
+| Build | Docker 이미지 빌드 | Docker |
+| 보안 검사 | Safety | Safety |
+| Artifact 저장 | Docker 이미지 저장 | Docker Registry |
 | 알림 | Discord Webhook | Discord API |
 
 ---
 
 ## ✅ 5. Jenkinsfile 구조 예시
 
-### 5.1 기본 구조 및 핵심 컴포넌트
-
-```groovy
-pipeline {
-  agent any  // 어떤 Jenkins 에이전트에서도 실행 가능
-
-  environment {
-    NODE_ENV = 'production'  // 환경 변수 설정 - 프로덕션 모드로 빌드
-    DISCORD_WEBHOOK = credentials('discord-webhook-url')  // Jenkins 자격 증명에서 웹훅 URL 가져오기
-  }
-
-  stages {
-    stage('Checkout') {
-      steps {
-        checkout scm  // 소스 코드 관리 시스템에서 코드 체크아웃
-      }
-    }
-
-    stage('Frontend Build') {
-      steps {
-        dir('frontend') {  // 'frontend' 디렉토리 내에서 명령 실행
-          sh 'npm install'  // 종속성 설치
-          sh 'npm run build'  // 프론트엔드 빌드
-        }
-      }
-    }
-
-    stage('Backend Build') {
-      steps {
-        dir('backend') {  // 'backend' 디렉토리 내에서 명령 실행
-          sh './gradlew clean build'  // Gradle을 사용하여 백엔드 빌드
-        }
-      }
-    }
-
-    stage('AI Test') {
-      steps {
-        dir('ai') {  // 'ai' 디렉토리 내에서 명령 실행
-          sh 'pip install -r requirements.txt'  // Python 종속성 설치
-          sh 'pytest tests/'  // 테스트 실행
-        }
-      }
-    }
-
-    stage('Artifact') {
-      steps {
-        sh 'zip -r backend.zip backend/build/libs/'  // 백엔드 빌드 결과물 압축
-        sh 'aws s3 cp backend.zip s3://my-artifacts/ci-builds/'  // S3에 업로드
-      }
-    }
-
-    stage('Notify') {
-      steps {
-        sh 'curl -X POST -H "Content-Type: application/json" -d \'{"content":"✅ CI 빌드 성공!"}\' ${DISCORD_WEBHOOK}'  // Discord에 알림
-      }
-    }
-  }
-
-  post {
-    success {
-      echo '✅ 빌드 성공 - 모든 단계가 성공적으로 완료되었습니다'
-    }
-    failure {
-      echo '❌ 빌드 실패 - 실패한 단계를 확인하세요'
-      sh 'curl -X POST -H "Content-Type: application/json" -d \'{"content":"❌ CI 빌드 실패! 확인이 필요합니다."}\' ${DISCORD_WEBHOOK}'
-    }
-    always {
-      // 항상 실행되는 코드 블록 (정리 작업 등)
-      cleanWs()  // 작업 공간 정리
-    }
-  }
-}
-```
-
-### 5.2 고급 Jenkinsfile 패턴 적용
-
-#### 5.2.1 병렬 처리
-
-프론트엔드와 백엔드 빌드를 병렬로 실행하여 CI 시간을 단축할 수 있습니다:
-
-```groovy
-stage('Parallel Builds') {
-  parallel {
-    stage('Frontend') {
-      steps {
-        dir('frontend') {
-          sh 'npm install && npm run build'
-        }
-      }
-    }
-    stage('Backend') {
-      steps {
-        dir('backend') {
-          sh './gradlew clean build'
-        }
-      }
-    }
-  }
-}
-```
-
-#### 5.2.2 조건부 실행
-
-특정 조건에서만 스테이지를 실행할 수 있습니다:
-
-```groovy
-stage('Deploy to Staging') {
-  when {
-    branch 'develop'  // develop 브랜치일 때만 실행
-  }
-  steps {
-    echo 'Staging 환경에 배포합니다.'
-    // 배포 명령어
-  }
-}
-
-stage('Deploy to Production') {
-  when {
-    branch 'main'  // main 브랜치일 때만 실행
-  }
-  steps {
-    echo 'Production 환경에 배포합니다.'
-    // 배포 명령어
-  }
-}
-```
-
-#### 5.2.2.1 브랜치 기반 환경별 CI 구성
-
-개발(dev)과 운영(prod) 환경을 브랜치에 따라 구분하고 각 환경에 맞는 CI 파이프라인을 구성하는 방법입니다:
+### 5.1 프론트엔드 Jenkinsfile
 
 ```groovy
 pipeline {
   agent any
   
-  // 공통 환경 변수 설정
-  environment {
-    GIT_BRANCH = "${env.BRANCH_NAME}"
+  triggers {
+    // dev 또는 main 브랜치 푸시 시 트리거
+    githubPush(
+      branches: ['dev', 'main']
+    )
+    // Pull Request 생성 시 트리거
+    githubPullRequests()
+    // 주간 빌드 (매주 일요일 새벽 2시)
+    cron('0 2 * * 0')
   }
-  
+
+  environment {
+    DISCORD_WEBHOOK = credentials('discord-webhook-url')
+    NODE_VERSION = '16'
+    NPM_CONFIG_CACHE = '.npm'
+  }
+
   stages {
     stage('Checkout') {
       steps {
         checkout scm
       }
     }
-    
+
     stage('환경 설정') {
       steps {
         script {
-          // 브랜치에 따라 환경 변수 동적 설정
-          if (env.BRANCH_NAME == 'main' || env.BRANCH_NAME == 'master') {
-            env.DEPLOYMENT_ENV = 'production'
-            env.API_URL = 'https://api.example.com/prod'
-            env.DB_HOST = 'prod-db.example.com'
+          // 브랜치에 따라 환경 변수 설정
+          if (env.BRANCH_NAME == 'main') {
+            env.NODE_ENV = 'production'
+            env.CONFIG_ENV = 'production'
             echo '프로덕션 환경으로 설정합니다.'
-          } else if (env.BRANCH_NAME == 'develop') {
-            env.DEPLOYMENT_ENV = 'staging'
-            env.API_URL = 'https://api.example.com/stage'
-            env.DB_HOST = 'stage-db.example.com'
-            echo '스테이징 환경으로 설정합니다.'
           } else {
-            env.DEPLOYMENT_ENV = 'development'
-            env.API_URL = 'https://api.example.com/dev'
-            env.DB_HOST = 'dev-db.example.com'
+            env.NODE_ENV = 'development'
+            env.CONFIG_ENV = 'development'
             echo '개발 환경으로 설정합니다.'
           }
         }
       }
     }
-    
-    stage('프론트엔드 빌드') {
+
+    stage('의존성 설치') {
       steps {
-        dir('frontend') {
-          // 환경에 따른 다른 env 파일 사용
-          sh "cp .env.${env.DEPLOYMENT_ENV} .env"
-          sh 'npm install'
-          sh 'npm run build'
+        sh 'npm ci'
+      }
+    }
+
+    stage('Lint') {
+      steps {
+        sh 'npm run lint'
+      }
+    }
+
+    stage('테스트') {
+      steps {
+        sh 'npm test -- --coverage'
+      }
+      post {
+        always {
+          junit 'junit.xml'
+          publishHTML([
+            allowMissing: false,
+            alwaysLinkToLastBuild: true,
+            keepAll: true,
+            reportDir: 'coverage',
+            reportFiles: 'index.html',
+            reportName: 'Coverage Report'
+          ])
         }
       }
     }
-    
-    stage('백엔드 빌드') {
+
+    stage('빌드') {
       steps {
-        dir('backend') {
-          // 환경에 따른 다른 properties 파일 사용
-          sh "cp src/main/resources/application-${env.DEPLOYMENT_ENV}.properties src/main/resources/application.properties"
-          sh './gradlew clean build'
+        // 환경별 설정 파일 복사
+        sh "cp .env.${env.CONFIG_ENV} .env.local"
+        sh 'npm run build'
+      }
+    }
+
+    stage('산출물 저장') {
+      when {
+        anyOf {
+          branch 'dev'
+          branch 'main'
+        }
+      }
+      steps {
+        sh "aws s3 sync out/ s3://my-frontend-artifacts/builds/${env.BRANCH_NAME}/${BUILD_NUMBER}/"
+      }
+    }
+  }
+
+  post {
+    success {
+      sh "curl -X POST -H 'Content-Type: application/json' -d '{\"content\":\"✅ 프론트엔드(${env.BRANCH_NAME}) CI 빌드 성공!\"}' ${DISCORD_WEBHOOK}"
+    }
+    failure {
+      sh "curl -X POST -H 'Content-Type: application/json' -d '{\"content\":\"❌ 프론트엔드(${env.BRANCH_NAME}) CI 빌드 실패! 확인이 필요합니다.\"}' ${DISCORD_WEBHOOK}"
+    }
+    always {
+      cleanWs()
+    }
+  }
+}
+```
+
+### 5.2 백엔드 Jenkinsfile
+
+```groovy
+pipeline {
+  agent any
+  
+  triggers {
+    githubPush(
+      branches: ['dev', 'main']
+    )
+    githubPullRequests()
+    cron('0 2 * * 0')
+  }
+
+  environment {
+    DISCORD_WEBHOOK = credentials('discord-webhook-url')
+    JAVA_HOME = tool 'JDK17'
+    PATH = "${env.JAVA_HOME}/bin:${env.PATH}"
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('환경 설정') {
+      steps {
+        script {
+          if (env.BRANCH_NAME == 'main') {
+            env.SPRING_PROFILES_ACTIVE = 'production'
+            echo '프로덕션 환경으로 설정합니다.'
+          } else {
+            env.SPRING_PROFILES_ACTIVE = 'development'
+            echo '개발 환경으로 설정합니다.'
+          }
         }
       }
     }
-    
+
+    stage('정적 분석') {
+      steps {
+        sh './gradlew checkstyleMain spotbugsMain'
+      }
+      post {
+        always {
+          recordIssues(
+            tools: [
+              checkStyle(pattern: '**/build/reports/checkstyle/*.xml'),
+              spotBugs(pattern: '**/build/reports/spotbugs/*.xml')
+            ]
+          )
+        }
+      }
+    }
+
     stage('테스트') {
       parallel {
         stage('단위 테스트') {
@@ -278,8 +303,9 @@ pipeline {
         }
         stage('통합 테스트') {
           when {
-            not {
-              branch 'feature/*'  // feature 브랜치에서는 통합 테스트 생략
+            anyOf {
+              branch 'dev'
+              branch 'main'
             }
           }
           steps {
@@ -287,158 +313,229 @@ pipeline {
           }
         }
       }
+      post {
+        always {
+          junit '**/build/test-results/**/*.xml'
+          jacoco(
+            execPattern: '**/build/jacoco/*.exec',
+            classPattern: '**/build/classes/java/main',
+            sourcePattern: '**/src/main/java'
+          )
+        }
+      }
     }
-    
+
     stage('보안 검사') {
       when {
-        expression { return env.BRANCH_NAME == 'develop' || env.BRANCH_NAME == 'main' }
+        branch 'main'
       }
       steps {
-        sh 'npm audit'
         sh './gradlew dependencyCheckAnalyze'
       }
-    }
-    
-    stage('산출물 생성') {
-      steps {
-        // 환경 식별자를 포함한 아티팩트 이름 생성
-        sh "zip -r backend-${env.DEPLOYMENT_ENV}.zip backend/build/libs/"
-        sh "aws s3 cp backend-${env.DEPLOYMENT_ENV}.zip s3://my-artifacts/ci-builds/"
+      post {
+        always {
+          publishHTML([
+            allowMissing: false,
+            alwaysLinkToLastBuild: true,
+            keepAll: true,
+            reportDir: 'build/reports/dependency-check-report',
+            reportFiles: 'dependency-check-report.html',
+            reportName: 'Dependency Check Report'
+          ])
+        }
       }
     }
-    
-    stage('배포 준비') {
+
+    stage('빌드') {
+      steps {
+        sh './gradlew clean build -x test'
+      }
+    }
+
+    stage('산출물 저장') {
       when {
         anyOf {
-          branch 'develop'
+          branch 'dev'
           branch 'main'
         }
       }
       steps {
-        echo "${env.DEPLOYMENT_ENV} 환경 배포를 준비합니다."
+        sh "aws s3 cp build/libs/*.jar s3://my-backend-artifacts/builds/${env.BRANCH_NAME}/${BUILD_NUMBER}/"
       }
     }
   }
-  
+
   post {
     success {
-      script {
-        def message = "${env.DEPLOYMENT_ENV} 환경용 CI 빌드가 성공했습니다!"
-        sh "curl -X POST -H 'Content-Type: application/json' -d '{\"content\":\"✅ ${message}\"}' ${DISCORD_WEBHOOK}"
-      }
+      sh "curl -X POST -H 'Content-Type: application/json' -d '{\"content\":\"✅ 백엔드(${env.BRANCH_NAME}) CI 빌드 성공!\"}' ${DISCORD_WEBHOOK}"
     }
     failure {
-      script {
-        def message = "${env.DEPLOYMENT_ENV} 환경용 CI 빌드가 실패했습니다!"
-        sh "curl -X POST -H 'Content-Type: application/json' -d '{\"content\":\"❌ ${message}\"}' ${DISCORD_WEBHOOK}"
+      sh "curl -X POST -H 'Content-Type: application/json' -d '{\"content\":\"❌ 백엔드(${env.BRANCH_NAME}) CI 빌드 실패! 확인이 필요합니다.\"}' ${DISCORD_WEBHOOK}"
+    }
+    always {
+      cleanWs()
+    }
+  }
+}
+```
+
+### 5.3 AI 서버 Jenkinsfile
+
+```groovy
+pipeline {
+  agent any
+  
+  triggers {
+    githubPush(
+      branches: ['dev', 'main']
+    )
+    githubPullRequests()
+    cron('0 2 * * 0')
+  }
+
+  environment {
+    DISCORD_WEBHOOK = credentials('discord-webhook-url')
+    PYTHON_VERSION = '3.9'
+    DOCKER_REGISTRY = credentials('docker-registry')
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('환경 설정') {
+      steps {
+        script {
+          if (env.BRANCH_NAME == 'main') {
+            env.AI_ENV = 'production'
+            env.IMAGE_TAG = 'prod'
+            echo '프로덕션 환경으로 설정합니다.'
+          } else {
+            env.AI_ENV = 'development'
+            env.IMAGE_TAG = 'dev'
+            echo '개발 환경으로 설정합니다.'
+          }
+        }
+        // 환경별 설정 파일 복사
+        sh "cp config/${env.AI_ENV}.env .env"
+      }
+    }
+
+    stage('의존성 설치') {
+      steps {
+        sh 'pip install -r requirements.txt'
+        sh 'pip install -r requirements-dev.txt'
+      }
+    }
+
+    stage('Lint') {
+      steps {
+        sh 'flake8 app tests'
+        sh 'black --check app tests'
+      }
+    }
+
+    stage('테스트') {
+      steps {
+        sh 'pytest tests/ --cov=app --cov-report=xml'
+      }
+      post {
+        always {
+          junit 'pytest.xml'
+          cobertura coberturaReportFile: 'coverage.xml'
+        }
+      }
+    }
+
+    stage('보안 검사') {
+      when {
+        branch 'main'
+      }
+      steps {
+        sh 'safety check -r requirements.txt'
+      }
+    }
+
+    stage('Docker 빌드') {
+      when {
+        anyOf {
+          branch 'dev'
+          branch 'main'
+        }
+      }
+      steps {
+        sh "docker build -t ai-service:${env.IMAGE_TAG} ."
+        sh "docker tag ai-service:${env.IMAGE_TAG} ${DOCKER_REGISTRY}/ai-service:${env.IMAGE_TAG}"
+      }
+    }
+
+    stage('Docker 푸시') {
+      when {
+        anyOf {
+          branch 'dev'
+          branch 'main'
+        }
+      }
+      steps {
+        sh 'docker login -u ${DOCKER_REGISTRY_USR} -p ${DOCKER_REGISTRY_PSW}'
+        sh "docker push ${DOCKER_REGISTRY}/ai-service:${env.IMAGE_TAG}"
       }
     }
   }
-}
-```
 
-#### 5.2.2.2 브랜치별 환경 설정 파일 관리
-
-각 환경에 대한 설정 파일을 관리하는 방법:
-
-1. **프론트엔드 환경 설정**:
-   ```
-   # .env.development
-   REACT_APP_API_URL=http://localhost:8080/api
-   REACT_APP_ENV=development
-   
-   # .env.staging
-   REACT_APP_API_URL=https://stage-api.example.com
-   REACT_APP_ENV=staging
-   
-   # .env.production
-   REACT_APP_API_URL=https://api.example.com
-   REACT_APP_ENV=production
-   ```
-
-2. **백엔드 환경 설정**:
-   ```
-   # application-development.properties
-   spring.datasource.url=jdbc:mysql://localhost:3306/myapp
-   spring.profiles.active=development
-   
-   # application-staging.properties
-   spring.datasource.url=jdbc:mysql://stage-db.example.com:3306/myapp
-   spring.profiles.active=staging
-   
-   # application-production.properties
-   spring.datasource.url=jdbc:mysql://prod-db.example.com:3306/myapp
-   spring.profiles.active=production
-   ```
-
-#### 5.2.2.3 브랜치별 CI 전략 모범 사례
-
-| 브랜치 | 수행할 CI 작업 | 특징 |
-|--------|---------------|------|
-| `feature/*` | 기본 빌드, 단위 테스트 | 가볍고 빠른 CI로 개발 속도 유지 |
-| `develop` | 모든 테스트, 코드 품질, 보안 검사 | 개발 완료된 코드의 통합 검증 |
-| `release/*` | 모든 테스트 + 성능 테스트 | 출시 준비 최종 검증 |
-| `main`/`master` | 모든 테스트 + 보안 검사 | 프로덕션 품질 보장 |
-
-**추가 팁**:
-1. 브랜치별 CI 작업은 GitHub webhook과 Jenkins의 Multibranch Pipeline을 활용하면 자동으로 각 브랜치별 파이프라인을 생성할 수 있습니다.
-2. 환경변수는 Jenkins Credentials Plugin을 통해 민감한 정보를 안전하게 관리하는 것이 좋습니다.
-3. 브랜치 전략(GitFlow, GitHub Flow 등)과 CI 전략을 함께 설계하면 더 효과적입니다.
-
-#### 5.2.3 테스트 결과 수집 및 게시
-
-JUnit 및 코드 커버리지 결과를 수집하고 표시합니다:
-
-```groovy
-stage('Test & Coverage') {
-  steps {
-    dir('backend') {
-      sh './gradlew test jacocoTestReport'
-    }
-  }
   post {
+    success {
+      sh "curl -X POST -H 'Content-Type: application/json' -d '{\"content\":\"✅ AI 서버(${env.BRANCH_NAME}) CI 빌드 성공!\"}' ${DISCORD_WEBHOOK}"
+    }
+    failure {
+      sh "curl -X POST -H 'Content-Type: application/json' -d '{\"content\":\"❌ AI 서버(${env.BRANCH_NAME}) CI 빌드 실패! 확인이 필요합니다.\"}' ${DISCORD_WEBHOOK}"
+    }
     always {
-      junit 'backend/build/test-results/**/*.xml'  // JUnit 결과 수집
-      jacoco(  // 코드 커버리지 결과 수집
-        execPattern: 'backend/build/jacoco/test.exec',
-        classPattern: 'backend/build/classes',
-        sourcePattern: 'backend/src/main/java',
-        exclusionPattern: 'backend/src/test/*'
-      )
+      cleanWs()
     }
   }
 }
 ```
 
-#### 5.2.4 타임아웃 및 재시도 메커니즘
+### 5.4 브랜치별 환경 설정 파일 관리
 
-빌드/테스트 단계가 너무 오래 걸리거나 일시적인 네트워크 문제로 실패할 경우를 대비합니다:
+각 레포지토리는 `dev`와 `main` 브랜치에 맞는 환경 설정 파일을 관리합니다:
 
-```groovy
-stage('Integration Tests') {
-  options {
-    timeout(time: 30, unit: 'MINUTES')  // 30분 이상 걸리면 중단
-    retry(3)  // 실패 시 최대 3번 재시도
-  }
-  steps {
-    sh './run-integration-tests.sh'
-  }
-}
+#### 프론트엔드 환경 설정 파일
+```
+# .env.development
+NEXT_PUBLIC_API_URL=https://api-dev.example.com
+NEXT_PUBLIC_AI_API_URL=https://ai-api-dev.example.com
+
+# .env.production
+NEXT_PUBLIC_API_URL=https://api.example.com
+NEXT_PUBLIC_AI_API_URL=https://ai-api.example.com
 ```
 
-### 5.3 Jenkinsfile의 주요 장점 및 구현 포인트
+#### 백엔드 환경 설정 파일
+```
+# application-development.properties
+spring.datasource.url=jdbc:postgresql://dev-db.example.com:5432/myapp
+logging.level.root=DEBUG
 
-1. **선언적 파이프라인 구문** - `pipeline` 블록은 Jenkins 파이프라인의 선언적 구문으로, 가독성이 높고 직관적입니다.
+# application-production.properties
+spring.datasource.url=jdbc:postgresql://prod-db.example.com:5432/myapp
+logging.level.root=INFO
+```
 
-2. **전체 빌드 라이프사이클 관리** - 코드 체크아웃부터 빌드, 테스트, 산출물 생성, 알림까지 CI의 전체 라이프사이클을 단일 파일로 관리합니다.
+#### AI 서버 환경 설정 파일
+```
+# config/development.env
+DATABASE_URL=postgresql://user:password@dev-db.example.com:5432/ai_db
+LOG_LEVEL=DEBUG
 
-3. **에러 핸들링** - `post` 섹션을 통해 빌드 실패 시 자동 알림 및 후속 조치가 가능합니다.
-
-4. **자격 증명 보안 관리** - Jenkins의 credentials 기능을 활용해 API 키, 토큰 등을 안전하게 관리할 수 있습니다.
-
-5. **도커 지원** - 필요 시 `agent { docker 'node:14' }` 와 같이 도커 컨테이너 기반 빌드 환경을 쉽게 구성할 수 있습니다.
-
-6. **파이프라인 시각화** - Jenkins UI에서 각 단계별 진행 상황과 결과를 시각적으로 확인할 수 있습니다.
+# config/production.env
+DATABASE_URL=postgresql://user:password@prod-db.example.com:5432/ai_db
+LOG_LEVEL=INFO
+```
 
 ---
 
@@ -446,37 +543,62 @@ stage('Integration Tests') {
 
 ### 📌 CI 파이프라인 다이어그램
 
-추가 필요.
-
 ```mermaid
 graph TD
-A[개발자가 GitHub에 Push] --> B[Jenkins가 웹훅으로 감지]
-B --> C[Checkout]
-C --> D[Build: 프론트/백엔드]
-D --> E[Lint 및 Test 수행]
-E --> F[커버리지 및 산출물 저장]
-F --> G[Discord 알림]
+    subgraph "프론트엔드 CI"
+    A1[개발자가 GitHub에 Push] --> B1[Jenkins 감지]
+    B1 --> C1[Checkout]
+    C1 --> D1[환경설정: dev/main]
+    D1 --> E1[의존성 설치]
+    E1 --> F1[Lint]
+    F1 --> G1[테스트]
+    G1 --> H1[빌드]
+    H1 --> I1[산출물 저장]
+    I1 --> J1[Discord 알림]
+    end
+    
+    subgraph "백엔드 CI"
+    A2[개발자가 GitHub에 Push] --> B2[Jenkins 감지]
+    B2 --> C2[Checkout]
+    C2 --> D2[환경설정: dev/main]
+    D2 --> E2[정적 분석]
+    E2 --> F2[테스트]
+    F2 --> G2[빌드]
+    G2 --> H2[산출물 저장]
+    H2 --> I2[Discord 알림]
+    end
+    
+    subgraph "AI 서버 CI"
+    A3[개발자가 GitHub에 Push] --> B3[Jenkins 감지]
+    B3 --> C3[Checkout]
+    C3 --> D3[환경설정: dev/main]
+    D3 --> E3[의존성 설치]
+    E3 --> F3[Lint & 테스트]
+    F3 --> G3[Docker 빌드]
+    G3 --> H3[Docker 푸시]
+    H3 --> I3[Discord 알림]
+    end
 ```
 
 ---
 
 ### 📌 설계 문서 요약
 
-- **Git & GitHub 도입 이유**: 협업 효율 + 코드 관리 기반
-- **Jenkins 선택 이유**: 유연한 파이프라인, 확장성, 고도화된 배포 대응
-- **CI 흐름**: Push → 자동 빌드/테스트 → 커버리지 및 알림 → 산출물 보존
+- **다중 레포지토리 전략**: 프론트엔드, 백엔드, AI 서버 각각 독립적으로 관리
+- **브랜치 전략**: `dev`(개발), `main`(프로덕션) 두 개의 주요 브랜치 운영
+- **환경 분리**: 브랜치별로 개발/프로덕션 환경 설정 자동 적용
+- **CI 흐름**: Push → 자동 빌드/테스트 → 품질 검사 → 산출물 보존 → 알림
+- **Jenkins 활용**: 각 레포지토리별 최적화된 CI 파이프라인 구성
 
 ---
 
 ### 📌 설정 및 스크립트 명세
 
-| 구성 요소 | 설명 |
-|-----------|------|
-| `Jenkinsfile` | 전체 파이프라인 흐름 선언 |
-| Lint 도구 | ESLint (`frontend/`), SpotBugs (`backend/`) |
-| Test | `pytest`, `JUnit`, `Jest` 사용 |
-| Artifacts | EC2/S3에 zip으로 저장 |
-| 알림 | Discord Webhook 호출 방식 (슬랙 대체 가능) |
+| 레포지토리 | 주요 CI 도구 | 산출물 형태 | 품질 검사 도구 |
+|-----------|-------------|------------|--------------|
+| 프론트엔드 | npm, Jest | 정적 파일 | ESLint, Prettier |
+| 백엔드 | Gradle, JUnit | JAR 파일 | CheckStyle, SpotBugs, Jacoco |
+| AI 서버 | pytest, Docker | Docker 이미지 | Flake8, Black, Coverage |
 
 ---
 
@@ -487,7 +609,7 @@ F --> G[Discord 알림]
 | 배포 실수율 | 수작업으로 약 30% 발생 | 빌드/테스트 실패 시 즉시 중단 |
 | 배포 기록 | 수기 기록, 불명확 | Git 커밋 + Jenkins 로그 보존 |
 | 빌드 일관성 | 개발자마다 환경 달라 문제 발생 | 공통 Jenkins 빌드 환경 통일 |
-| 커버리지 확인 | 없음 | 테스트 커버리지 시각화 도입 예정 |
+| 커버리지 확인 | 없음 | 테스트 커버리지 시각화 도입 |
+| 분리 배포 | 전체 시스템 한번에 배포 | 컴포넌트별 독립 배포 가능 |
 
 ---
-
