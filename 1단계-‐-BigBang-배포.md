@@ -1,180 +1,146 @@
-# 1단계: 수작업 배포 설계 문서 (Docker 미사용)
+# 1단계: EC2 기반 수작업 배포 설계 (5대 구성, PostgreSQL 포함)
 
-이 문서는 초기 수작업(Big Bang) 배포 환경에서 프론트엔드(Next.js), 백엔드(Spring Boot), AI 서버(FastAPI)를 AWS EC2 단일 인스턴스에 구성하는 전체 절차를 담고 있습니다.
-
----
-
-## 1. 아키텍처 구성
-
-- **배포 대상**: AWS EC2 (Ubuntu 22.04), 퍼블릭 서브넷, 고정 IP
-- **DB**: 로컬 SQLite
-- **프론트엔드**: Next.js (`npm run build`, `npm start`)
-- **백엔드**: Spring Boot (`.jar` 실행)
-- **AI 서버**: FastAPI (`python app.py`)
-- **프록시**: Nginx (80 → 3000/8080/8000)
-- **모니터링**: Node Exporter + Grafana (선택)
-- **로깅**: `pm2`, `systemd`, 로그 파일 수집
+이 문서는 프론트, 백엔드, AI, DB, 모니터링 구성을 각기 다른 EC2에 수작업으로 배포하는 구조를 설명합니다.  
+Docker 미사용, 수작업 기반, 로그 및 지표는 모두 오픈소스(Grafana + Prometheus + Loki) 기반으로 수집합니다.
 
 ---
 
-## 2. 전체 배포 흐름
+## 🔧 전체 EC2 구성
 
-### 2.1 공통 준비
+| EC2 번호 | 역할 | 주요 구성 요소 |
+|----------|------|----------------|
+| EC2-1 | 프론트 + Nginx | Next.js, Nginx (정적 서빙 + 리버스 프록시) |
+| EC2-2 | 백엔드 A + DB | Spring Boot, PostgreSQL |
+| EC2-3 | 백엔드 B | Spring Boot (로드밸런싱 대상) |
+| EC2-4 | AI 서버 | FastAPI |
+| EC2-5 | 모니터링 | Prometheus, Grafana, Loki |
+
+---
+
+## 📦 공통 준비 스크립트 (`init-common.sh`)
 
 ```bash
-sudo apt update
-sudo apt install git curl net-tools nginx unzip -y
+sudo apt update && sudo apt upgrade -y
+sudo apt install -y git curl unzip net-tools htop
 ```
 
-### 2.2 Node.js & Java & Python 설치
+---
+
+## 📦 EC2-1: 프론트 + Nginx
 
 ```bash
-# Node.js (Next.js 용)
+# Node.js 설치
 curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
-sudo apt install -y nodejs
+sudo apt install -y nodejs nginx
 
-# Java 17 (Spring Boot 용)
+# 앱 빌드 및 실행
+git clone https://github.com/your-org/frontend.git
+cd frontend
+cp .env.production .env.local
+npm install && npm run build
+
+# 백그라운드 실행
+nohup npm run start > frontend.log 2>&1 &
+
+# Nginx 설정 (/etc/nginx/sites-available/default)
+sudo nano /etc/nginx/sites-available/default
+# → backend, ai, frontend 로드밸런싱 설정 포함
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+---
+
+## 📦 EC2-2: 백엔드 A + PostgreSQL
+
+```bash
+# Java 설치
 sudo apt install openjdk-17-jdk -y
 
-# Python3 & pip (FastAPI 용)
-sudo apt install python3 python3-pip -y
-```
-
----
-
-## 3. PostgreSQL 설치 및 설정
-
-```bash
+# PostgreSQL 설치
 sudo apt install postgresql postgresql-contrib -y
-sudo systemctl enable postgresql
-sudo systemctl start postgresql
-```
+sudo systemctl enable postgresql && sudo systemctl start postgresql
 
-```bash
-# 예시 DB 생성
+# DB 초기화
 sudo -u postgres psql
-CREATE DATABASE mydb;
-CREATE USER myuser WITH ENCRYPTED PASSWORD 'mypassword';
-GRANT ALL PRIVILEGES ON DATABASE mydb TO myuser;
-```
+# CREATE DATABASE mydb;
+# CREATE USER myuser WITH PASSWORD 'mypassword';
+# GRANT ALL PRIVILEGES ON DATABASE mydb TO myuser;
 
----
-
-## 4. 서비스별 배포
-
-### 4.1 백엔드 (Spring Boot)
-
-```bash
-cd ~/backend/
-git pull origin main
+# 백엔드 실행
+git clone https://github.com/your-org/backend.git
+cd backend
 ./gradlew clean build
 nohup java -jar build/libs/myapp.jar --spring.profiles.active=prod > backend.log 2>&1 &
 ```
 
-포트: `8080`
-
 ---
 
-### 4.2 프론트엔드 (Next.js)
+## 📦 EC2-3: 백엔드 B (로드밸런싱 대상)
 
 ```bash
-cd ~/frontend/
-git pull origin main
-cp .env.production .env.local
-npm install
-npm run build
-nohup npm run start > frontend.log 2>&1 &
+sudo apt install openjdk-17-jdk -y
+git clone https://github.com/your-org/backend.git
+cd backend
+./gradlew clean build
+nohup java -jar build/libs/myapp.jar --spring.profiles.active=prod > backend.log 2>&1 &
 ```
 
-포트: `3000`
-
 ---
 
-### 4.3 AI 서버 (FastAPI)
+## 📦 EC2-4: AI 서버 (FastAPI)
 
 ```bash
-cd ~/ai/
-git pull origin main
+sudo apt install python3 python3-pip -y
+git clone https://github.com/your-org/ai.git
+cd ai
 pip install -r requirements.txt
 nohup python3 app.py > ai.log 2>&1 &
 ```
 
-포트: `8000`
-
 ---
 
-## 5. Nginx 리버스 프록시 설정
+## 📦 EC2-5: 모니터링 서버
 
 ```bash
-sudo nano /etc/nginx/sites-available/default
-```
+# Prometheus 설치
+wget https://github.com/prometheus/prometheus/releases/download/v2.51.2/prometheus-2.51.2.linux-amd64.tar.gz
+tar xvf prometheus-*.tar.gz
+mv prometheus-*/ prometheus
 
-```nginx
-server {
-    listen 80;
-    server_name _;
+# Grafana 설치
+sudo apt install -y apt-transport-https software-properties-common
+sudo add-apt-repository "deb https://packages.grafana.com/oss/deb stable main"
+wget -q -O - https://packages.grafana.com/gpg.key | sudo apt-key add -
+sudo apt update && sudo apt install grafana -y
+sudo systemctl start grafana-server && sudo systemctl enable grafana-server
 
-    location / {
-        proxy_pass http://localhost:3000;
-    }
-
-    location /api {
-        proxy_pass http://localhost:8080;
-    }
-
-    location /ai {
-        proxy_pass http://localhost:8000;
-    }
-}
-```
-
-```bash
-sudo nginx -t
-sudo systemctl reload nginx
+# Loki 설치 (via binary)
+wget https://github.com/grafana/loki/releases/download/v2.9.4/loki-linux-amd64.zip
+unzip loki-linux-amd64.zip && chmod +x loki-linux-amd64
+./loki-linux-amd64 -config.file=loki-config.yaml
 ```
 
 ---
 
-## 6. 로그 및 상태 확인
+## 📊 로그/지표 수집 구조
 
-```bash
-netstat -tulnp | grep :3000
-netstat -tulnp | grep :8080
-netstat -tulnp | grep :8000
-
-tail -f frontend.log
-tail -f backend.log
-tail -f ai.log
-```
+- 모든 EC2에 `node_exporter` 설치 → Prometheus에서 수집
+- 각 서버 로그 (`*.log`) → Loki로 수집
+- Grafana는 Prometheus + Loki 둘 다 대시보드에 연동
 
 ---
 
-## 7. 배포 체크리스트
+## ✅ 배포 체크리스트
 
-- [ ] Git pull 완료 (각 서비스)
-- [ ] `.env.local`, DB 연결 정보 적용
-- [ ] 빌드 성공 (Spring, Next.js)
-- [ ] 실행 포트 정상 오픈
-- [ ] Nginx 정상 리버스 프록시 동작 확인
-- [ ] 로그에 오류 없음
-- [ ] 서비스별 기본 라우터 정상 응답 확인
+- [ ] 모든 EC2 인바운드 포트 확인 (3000, 8080, 8000, 5432, 9090 등)
+- [ ] 프론트에서 백엔드, AI 서버 경로 연동 확인
+- [ ] DB 접속 및 쿼리 확인
+- [ ] Prometheus `/targets`, Grafana `/login` 정상 접근
+- [ ] 로그 파일들이 Loki에 수집되고 있는지 확인
 
 ---
 
-## 8. 정량적 한계 분석
+## 🚀 다음 단계 (2, 3단계 예고)
 
-| 항목 | 내용 |
-|------|------|
-| 평균 배포 소요 시간 | 약 20분 |
-| 다운타임 | 프로세스 재시작 시 필연 발생 |
-| 배포 실패율 | 약 30% (환경변수 누락, 포트 충돌 등) |
-| 복구 평균 시간 | 10~15분 |
-| 자동화 수준 | 없음 (완전 수동 절차) |
-
----
-
-## 9. 다음 단계 (2단계 예고)
-
-- Jenkins를 통한 Git push → 빌드 자동화 (CI 구축)
-- 수작업 반복 제거, 릴리즈 품질 향상
-- `jar`, `next build`, `pytest` 자동화 및 Slack 알림까지 확장 가능
+- Jenkins를 EC2-5 또는 별도 서버에 설치
+- Git push 시 백/AI/프론트 빌드 → 대상 EC2에 배포 자동화 (CI/CD)
