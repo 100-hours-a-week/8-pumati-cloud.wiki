@@ -128,21 +128,6 @@ nohup python3 app.py > ai.log 2>&1 &
 
 ---
 
-### 구성도 및 명세 작성
-
-**서비스 아키텍처**
-
-```text
-사용자
-  ↓
-[프론트 (EC2-1)]
-  ↓ /api               ↓ /ai
-[백엔드 (EC2-2)]       [AI 서버 (EC2-3)]
-  ↕ PostgreSQL          ↕ PostgreSQL
-```
-
----
-
 ## 도입 배경 및 한계 분석
 
 ### 기술 도입 배경
